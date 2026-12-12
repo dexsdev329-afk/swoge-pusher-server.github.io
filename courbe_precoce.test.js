@@ -24,7 +24,7 @@ const ok = (c, m) => { n++; if (!c) { rates++; console.log('  RATE ' + m); } els
 /* ---- fabrique de logs bruts (decodes par SP.decodeCourbe) ---- */
 const pad = (a) => '0x' + '0'.repeat(24) + String(a).slice(2).toLowerCase();
 const w256 = (v) => BigInt(v).toString(16).padStart(64, '0');
-const COURBE_A = '0x' + 'a'.repeat(40), COURBE_B = '0x' + 'b'.repeat(40);
+const COURBE_A = '0x' + 'a'.repeat(40), COURBE_B = '0x' + 'b'.repeat(40), COURBE_C = '0x' + 'c'.repeat(40);
 const DEV = '0x' + 'd'.repeat(40), ACH = '0x' + '1'.repeat(40);
 /* un achat : data = [cote(wei ETH), jetons(wei)] ; prix = cote/jetons */
 const logAchat = (courbe, bloc, i, coteWei, jetonsWei) => ({
@@ -59,6 +59,14 @@ LOGS.push({ bloc: B0 + 30 * BPM, l: logGrad(COURBE_A, B0 + 30 * BPM, 0) });
 /* B : entree minute 1 un peu au-dessus du plancher ; effondrement a T+15 */
 LOGS.push({ bloc: B0 + 1 * BPM, l: achatPrix(COURBE_B, B0 + 1 * BPM, 0, P0 * 1.2, 10) });
 LOGS.push({ bloc: B0 + 15 * BPM, l: ventePrix(COURBE_B, B0 + 15 * BPM, 0, P0 * 0.5, 50) });
+/* C : meme courbe que A (+44 % net des 15 min, graduation a T+30), MAIS le dev
+   vend AVANT la graduation (T+20, prix inchange a P0*1.5 pour ne pas toucher les
+   rendements). C est donc gradue-tot ET dev-vendeur : il doit entrer dans
+   « graduated early » mais PAS dans « graduated early, dev not selling ». */
+LOGS.push({ bloc: B0 + 1 * BPM, l: achatPrix(COURBE_C, B0 + 1 * BPM, 0, P0, 10) });
+LOGS.push({ bloc: B0 + 15 * BPM, l: achatPrix(COURBE_C, B0 + 15 * BPM, 0, P0 * 1.5, 20) });
+LOGS.push({ bloc: B0 + 20 * BPM, l: ventePrix(COURBE_C, B0 + 20 * BPM, 0, P0 * 1.5, 5) });
+LOGS.push({ bloc: B0 + 30 * BPM, l: logGrad(COURBE_C, B0 + 30 * BPM, 0) });
 
 function stubR() {
   return {
@@ -83,7 +91,7 @@ async function scenario() {
        les connait au T+2 ; le buffer accumule quand meme la minute 1 car la
        fenetre de getLogs couvre les blocs anterieurs. */
     const lim = maxMin * 60e3;
-    return [[COURBE_A, 'A'], [COURBE_B, 'B']]
+    return [[COURBE_A, 'A'], [COURBE_B, 'B'], [COURBE_C, 'C']]
       .filter(() => true)
       .map(([c]) => ({ jeton: '0xtok' + c.slice(2, 6), courbe: c, bloc: B0, dev: DEV, t: T0 }))
       .filter((f) => now - f.t < lim);
@@ -100,26 +108,29 @@ async function scenario() {
   const L = Object.fromEntries(v.lignes.map((x) => [x.cle, x]));
   console.log('   lignes : ' + v.lignes.map((x) => x.cle + ' n=' + x.n + ' moy=' + x.moyenne).join(' | '));
 
-  /* 1. la fenetre precoce a 15 min : A (+50-6=+44 >= 20) et B (effondre) jugees */
+  /* 1. la fenetre precoce a 15 min : A et C (+50-6=+44 >= 20) montent, B effondre */
   const ew15 = L['curve: early window @15m'];
-  ok(ew15 && ew15.n === 2, 'early window @15m : les deux courbes jugees (n=' + (ew15 && ew15.n) + ')');
-  ok(ew15 && ew15.montes === 1, 'une seule monte (A +44 %), l autre non (B effondre) (' + (ew15 && ew15.montes) + ')');
+  ok(ew15 && ew15.n === 3, 'early window @15m : les trois courbes jugees (n=' + (ew15 && ew15.n) + ')');
+  ok(ew15 && ew15.montes === 2, 'deux montent (A et C +44 %), B non (effondre) (' + (ew15 && ew15.montes) + ')');
   ok(ew15 && ew15.effondres === 1, 'la mort de B est COMPTEE, pas ignoree (' + (ew15 && ew15.effondres) + ')');
   /* 2. le net de 6 % : a 5 min AUCUN prix n'a bouge (seule l'entree existe),
         donc le rendement doit etre exactement -6 % (le seul aller-retour). */
   const ew5 = L['curve: early window @5m'];
   ok(ew5 && Math.abs(ew5.moyenne - (-6)) < 0.6,
      'a 5 min sans mouvement : -6 % net, l aller-retour de courbe (moyenne ' + (ew5 && ew5.moyenne) + ')');
-  /* et a 15 min, A a fait +50 % brut -> +44 % net, visible dans le detail. */
-  ok(ew15 && ew15.montes === 1 && Math.abs(ew15.moyenne - (44 + (-0.7 / 1.2 * 100 - 6)) / 2) < 2,
-     'a 15 min : A +44 % net et B effondre, moyenne nette coherente (' + (ew15 && ew15.moyenne) + ')');
-  /* 3. la graduation precoce : A gradue a T+30 (<= 60 min) -> sa propre ligne */
+  /* et a 15 min, A et C ont fait +50 % brut -> +44 % net ; B effondre. */
+  ok(ew15 && ew15.montes === 2 && Math.abs(ew15.moyenne - (44 + 44 + (-0.7 / 1.2 * 100 - 6)) / 3) < 2,
+     'a 15 min : A et C +44 % net, B effondre, moyenne nette coherente (' + (ew15 && ew15.moyenne) + ')');
+  /* 3. la graduation precoce : A et C graduent a T+30 (<= 60 min), B non. Et le
+        raffinement « dev not selling » EXCLUT C (dev vendeur a T+20), garde A. */
   const ge30 = L['curve: graduated early @30m'];
-  ok(ge30 && ge30.n >= 1, 'curve: graduated early @30m contient A (gradue a 30 min) (n=' + (ge30 && ge30.n) + ')');
-  ok(!L['curve: graduated early @30m'] || ge30.n <= 1, 'B n est PAS dans la ligne graduation (elle n a pas gradue)');
+  ok(ge30 && ge30.n === 2, 'graduated early @30m contient A et C (gradues), pas B (n=' + (ge30 && ge30.n) + ')');
+  const gdns30 = L['curve: graduated early, dev not selling @30m'];
+  ok(gdns30 && gdns30.n === 1, 'dev not selling @30m : A seul — C exclu, son dev a vendu avant la graduation (n=' + (gdns30 && gdns30.n) + ')');
+  ok(gdns30 && gdns30.montes === 1, 'et A (dev non vendeur) y monte +44 % (' + (gdns30 && gdns30.montes) + ')');
   /* 4. refus de conclure sous 12 obs : « too few observations », jamais un verdict
         contre la reference (ici n=2). La borne des 100 est verifiee a part. */
-  ok(ew15 && /too few observations to conclude \(2\/12\)/.test(ew15.verdict),
+  ok(ew15 && /too few observations to conclude \(3\/12\)/.test(ew15.verdict),
      'sous 12 obs : « too few observations », jamais « beats/below reference » (' + (ew15 && ew15.verdict) + ')');
   ok(ew15 && ew15.partMontes === null, 'et la part de montees reste nulle sous 12 obs (pas de chiffre trompeur)');
   /* 5. INERTIE : le module n a AUCUN chemin vers un achat. */

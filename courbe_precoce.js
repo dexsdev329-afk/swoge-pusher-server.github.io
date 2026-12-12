@@ -117,6 +117,18 @@ function cree(deps) {
     const bEntree = m.bloc0 + Math.round(ENTREE_MIN * S.bpm);
     const pEntree = prixA(c, bEntree).prix;
     if (!(pEntree > 0)) return;
+    /* Le sous-ensemble gradue-tot, et le seul danger LISIBLE AVANT DexScreener :
+       le dev qui vend sa propre courbe. Evalue A LA GRADUATION (l'instant ou la
+       colonie VERRAIT le jeton et deciderait), jamais au fil des horizons.
+       Mesure 12/12/2026, en ombre, sur l'audit de la colonie : la famille
+       « not indexed by DexScreener yet (known) » rend strat +25,8 (n=8 226, 8 %
+       d'effondres) contre +2,6 pour « achete ou retenu » (n=348, 21 %). La
+       graduation est un filtre a argent reel (1,2 % des lancements graduent),
+       d'ou le faible taux d'effondres. On SEPARE par la seule dimension
+       verifiable a la decision sans croiser les autres (l'echantillon gradue est
+       petit : le decouper plus le rendrait injugeable sous BANCS_ASSEZ). */
+    const gradueTot = !!(m.gradueBloc && (m.gradueBloc - m.bloc0) <= 60 * S.bpm);
+    const devVendAGrad = gradueTot ? !!prixA(c, m.gradueBloc).etat.ventesDev : false;
     for (const h of OBS_HORIZONS) {
       if (ageMin < h) continue;
       if (m.juges[h]) continue;
@@ -125,8 +137,13 @@ function cree(deps) {
       const brut = (prix - pEntree) / pEntree * 100;
       const r = Math.round((brut - FRAIS) * 10) / 10;     // net de l'aller-retour de courbe
       note1('curve: early window @' + h + 'm', r);
-      /* le sous-ensemble qui gradue tot : la vraie question (1,2 % graduent) */
-      if (m.gradueBloc && (m.gradueBloc - m.bloc0) <= 60 * S.bpm) note1('curve: graduated early @' + h + 'm', r);
+      if (gradueTot) {
+        note1('curve: graduated early @' + h + 'm', r);
+        /* le filtre capturable : gradue-tot ET le dev n'a pas vendu a la
+           graduation — ce que le miroir achetera en premier, quand la mesure
+           aura mûri (n >= 100). */
+        if (!devVendAGrad) note1('curve: graduated early, dev not selling @' + h + 'm', r);
+      }
       m.juges[h] = true;
       S.sante.jugees++;
     }
