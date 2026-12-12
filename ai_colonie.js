@@ -5945,7 +5945,7 @@ function noteAudit(cle, r) {
 const AXES_REGIME = ['btc24h', 'btc7d'];
 function noteAuditRegime(cle, r, t0) {
   const M = marcheCourant();
-  if (!M || typeof M.contexteA !== 'function' || !fini(t0)) return;
+  if (!M || typeof M.contexteA !== 'function' || !Number.isFinite(t0)) return;
   let c; try { c = M.contexteA(t0); } catch (e) { c = null; }
   if (!c) return;
   if (!E.auditRegime || typeof E.auditRegime !== 'object') E.auditRegime = {};

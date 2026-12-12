@@ -998,6 +998,26 @@ async function mesuresObservation() {
   ok(H && H.total > avant, 'l histogramme des silences compte les ombres oubliees (' + (H && H.total) + ')');
   ok(H && H.dexVuPool && (H.dexVuPool[1] || 0) >= 1,
      'une ombre vue+piscine restee a un silence tombe dans la case 1 — c est ce qui empeche la regle -95 de tirer (' + JSON.stringify(H && H.dexVuPool) + ')');
+
+  /* 2c AVEC un marche (12/12/2026). `noteAuditRegime` appelait `fini(t0)`,
+     fonction qui n'existe pas : sans fournisseur de marche (ce qui precede)
+     le test court-circuitait avant, et en production chaque ombre arrivee a
+     30 min levait « fini is not defined » au milieu de `regleLesOmbres` —
+     le tour s'arretait la, avant `regle` et avant tout achat (921 ouvertures
+     au total, 1 a 3 achats par semaine depuis le deploiement du 06/11). */
+  remise(sains());
+  await C.tour();
+  C.fournisseurMarche(() => ({ contexteA: () => ({ btc24h: 1, btc7d: 6, eth24h: 0 }) }));
+  try {
+    const E2 = C._etat();
+    ok(E2.ombres.length > 0, 'des ombres a juger a 30 min (' + E2.ombres.length + ')');
+    for (const o of E2.ombres) { o.t = Date.now() - 35 * 60e3; o.hors = false; o.jalons = {}; }
+    await C.tour();
+    const v2 = C.vue();
+    ok(v2.erreur === null, 'avec un marche, le reglement des ombres ne casse pas le tour (erreur : ' + v2.erreur + ')');
+    const nR = v2.auditRegime ? (v2.auditRegime.reference ? 1 : 0) + Object.keys(v2.auditRegime.lignes || {}).length : 0;
+    ok(nR > 0, 'et l audit par regime se remplit (' + nR + ' lignes)');
+  } finally { C.fournisseurMarche(null); }
 }
 
 /* ==========================================================================
