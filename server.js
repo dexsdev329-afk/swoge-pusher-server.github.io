@@ -4699,9 +4699,18 @@ const server = http.createServer(async (req, res) => {
     try { q = JSON.parse((await corps(req, 8192)).toString('utf8') || '{}'); } catch (e) { return json(400, { ok: false, raison: 'unreadable request' }); }
     if (path === '/navigateur/pilote/stop') return json(200, { ok: true, arrete: pilote.arrete(addr) });
     if (!navigateurRelais.actif()) return json(503, { ok: false, raison: 'The browser is not connected yet.' });
-    const m = studioChat.modele(String(q.modele || ''));
+    /* BYOK (12/12) : une cle client permet un modele HORS catalogue, envoye tel
+       quel au fournisseur de l'utilisateur. La cle ne quitte pas cette requete :
+       ni stockee, ni loggee, ni renvoyee ; et aucune etape n'est debitee du solde. */
+    const cleClient = (q.cleClient && String(q.cleClient).trim()) ? String(q.cleClient).trim() : null;
+    let m = studioChat.modele(String(q.modele || ''));
+    if (cleClient && !m) {
+      const mid = String(q.modele || '').trim() || 'claude-opus-5';
+      const fourn = /^(gpt|o\d|chatgpt|text-|dall|omni)/i.test(mid) ? 'openai' : 'anthropic';
+      m = { id: mid, nom: mid, api: mid, fournisseur: fourn, entree: 0, sortie: 0, maxTokens: Pilote.SORTIE_JETONS, recherche: false, effort: false };
+    }
     if (!m) return json(400, { ok: false, raison: 'pick a model for the autopilot' });
-    if (!chatActif(m.fournisseur)) return json(503, { ok: false, raison: m.nom + ' is not switched on yet — pick another model.' });
+    if (!cleClient && !chatActif(m.fournisseur)) return json(503, { ok: false, raison: m.nom + ' is not switched on yet — pick another model.' });
     /* Le cours ETH/USD du moment (jamais lu sur le site du casino) : certains
        casinos montrent le solde en ETH alors qu'on joue en dollars — le modèle
        convertit avec ce taux. Une panne ne bloque pas le pilote. */
@@ -4722,12 +4731,17 @@ const server = http.createServer(async (req, res) => {
     try {
       r = await pilote.lance(addr, q, {
         emet: envoie,
-        pireCasUsd: (msgs) => studioChat.factureUsd(studioChat.pireCasUsd(mc, msgs, false)),
+        /* Avec une cle client, SWOGE ne facture rien : pire cas a 0, le budget ne borne plus
+           (les limites d'etapes et de temps restent). Sans cle, tout comme avant. */
+        pireCasUsd: (msgs) => cleClient ? 0 : studioChat.factureUsd(studioChat.pireCasUsd(mc, msgs, false)),
         appelle: (messages) => studioChat.repond({ addr, modele: m.id, messages, recherche: false, effort: m.effort ? 'low' : undefined,
           sortieMax: Pilote.SORTIE_JETONS, horsRythme: true, canal: 'pilot' }, {
           /* `horsSolde` se lit dans les DEPS (2e argument), comme x402/ask_agent. */
-          cours: pay.cours, solde: pay.solde, actif: chatActif, horsSolde: gratuit || undefined,
-          fournisseur: (p) => (p.m.fournisseur === 'anthropic' ? studioClaude.repond(avecSysteme(p)) : studioCompat.repond(avecSysteme(p))),
+          cours: pay.cours, solde: pay.solde, actif: cleClient ? (() => true) : chatActif, horsSolde: (gratuit || !!cleClient) || undefined,
+          /* BYOK : la cle client va DIRECTEMENT au fournisseur de l'utilisateur, jamais stockee ni loggee. */
+          fournisseur: (p) => (p.m.fournisseur === 'anthropic'
+            ? studioClaude.repond(avecSysteme(p), cleClient ? { cleClient: cleClient } : undefined)
+            : studioCompat.repond(cleClient ? Object.assign(avecSysteme(p), { cleClient: cleClient }) : avecSysteme(p))),
         }),
       });
     } catch (e) {

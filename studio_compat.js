@@ -115,7 +115,7 @@ function usageDe(f, u) {
  * reçoit le texte au fil de l'eau ; `surReflexion` est appelé une fois quand le
  * modèle raisonne avant d'écrire (on ne voit pas son raisonnement).
  */
-async function repond({ m, messages, recherche, effort, surTexte, surReflexion, surRecherche, signal, systeme }) {
+async function repond({ m, messages, recherche, effort, surTexte, surReflexion, surRecherche, signal, systeme, cleClient }) {
   const F = FOURNISSEURS[m.fournisseur];
   if (!F) throw new Error('fournisseur inconnu : ' + m.fournisseur);
   /* La recherche web, faite AVANT : ses résultats rejoignent la question, et
@@ -152,7 +152,8 @@ async function repond({ m, messages, recherche, effort, surTexte, surReflexion, 
      (DeepSeek : `/chat/completions`). Les en-têtes optionnels d'un fournisseur
      (OpenRouter) rejoignent les en-têtes de base. */
   const chemin = F.chemin || '/v1/chat/completions';
-  const cle = String(F.cle() || '').trim();
+  /* BYOK (12/12) : la cle client prime (jamais stockee ni loggee) ; sinon celle du serveur. */
+  const cle = (cleClient ? String(cleClient).trim() : '') || String(F.cle() || '').trim();
   const entetes = Object.assign({ 'content-type': 'application/json' }, cle || !F.sansCle ? { authorization: 'Bearer ' + cle } : {},
     (typeof F.entetes === 'function' ? F.entetes() : null) || {});
   /* Les gratuits essaient leurs replis dans l'ordre, sur un refus de limite ou de panne

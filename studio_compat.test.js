@@ -87,6 +87,17 @@ process.env.STUDIO_DEX = '0'; process.env.SWOGE_PRIX_USD = '0.00002801'; process
     ok(panne, 'une erreur du fournisseur remonte avec son code et son message');
   }
 
+  console.log('\n-- 1 ter. BYOK : la cle client prime sur celle du serveur (et ne va qu au fournisseur) --');
+  {
+    const r = await P.repond({ m: C.modele('gpt-6-sol'), messages: [{ role: 'user', content: 'Hi' }], cleClient: 'sk-BYOK-xyz' });
+    eq(vus.pop().auth, 'Bearer sk-BYOK-xyz', 'la cle du joueur (cleClient) est utilisee, PAS sk-oa-test du serveur');
+    ok(r.texte === 'Hello SWOGE.', 'et la reponse arrive normalement');
+    await P.repond({ m: C.modele('grok-4-7'), messages: [{ role: 'user', content: 'Hi' }], cleClient: '  xai-perso  ' });
+    eq(vus.pop().auth, 'Bearer xai-perso', 'la cle client est rognee (trim) et prime sur xai-test');
+    await P.repond({ m: C.modele('gpt-6-sol'), messages: [{ role: 'user', content: 'Hi' }], cleClient: '' });
+    eq(vus.pop().auth, 'Bearer sk-oa-test', 'cleClient vide : on retombe sur la cle du serveur');
+  }
+
   console.log('\n-- 1 bis. la recherche web pour GPT et Grok (Perplexity Search API) --');
   {
     let etape = 0;

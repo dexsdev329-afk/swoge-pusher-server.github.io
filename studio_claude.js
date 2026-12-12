@@ -67,7 +67,11 @@ function sourcesDe(content) {
  * modèle pendant les silences. `deps.client` remplace le SDK dans l'essai.
  */
 async function repond({ m, messages, recherche, effort, surTexte, surReflexion, surRecherche, signal, systeme }, deps) {
-  const c = (deps && deps.client) || leClient();
+  /* BYOK (12/12) : une cle client (deps.cleClient) ouvre un SDK a CETTE cle, cree
+     a la volee (jamais mis en cache, pour ne pas retenir la cle), jamais loggee.
+     Sinon, le client serveur par defaut. L'essai garde son crochet deps.client. */
+  const c = (deps && deps.client)
+    || (deps && deps.cleClient ? new Anthropic({ apiKey: String(deps.cleClient).trim(), maxRetries: 1, timeout: 180000 }) : leClient());
   /* `systeme` (chat_x402, 27/09) : le message systeme de l'appelant — le modele brut, sans la persona SwoleMind ; '' : aucun. */
   const sys = typeof systeme === 'string' ? systeme : SYSTEME;
   const params = { model: m.api, max_tokens: m.maxTokens, messages: messages.map(Pieces.pourClaude) };
