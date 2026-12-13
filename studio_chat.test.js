@@ -135,6 +135,26 @@ const libre = () => new Promise((r) => { const s = net.createServer(); s.listen(
     ok((await C.repond(q({ addr: null }), { cours, solde: faux().api, fournisseur: async () => ({}) })).code === 401, 'sans adresse de session : 401');
     ok((await C.repond(q({ modele: 'gpt-9' }), { cours, solde: faux().api, fournisseur: async () => ({}) })).code === 400, 'modèle inconnu : 400');
 
+    /* BYOK (12/12) : une cle client ouvre un modele HORS catalogue. `modeleChat`
+       ne le connait pas — ce serait « unknown model » — mais le modele resolu
+       arrive par les DEPS (serveur seul, jamais le fil), comme horsSolde. L'appel
+       doit aboutir et atteindre le fournisseur, sans toucher ni cours ni solde.
+       Sans cette porte, le pilote s'arretait sur « unknown model » des la
+       premiere etape, la cle Claude pourtant posee sur la page. */
+    {
+      const synth = { id: 'claude-opus-5', nom: 'claude-opus-5', api: 'claude-opus-5', fournisseur: 'anthropic', entree: 0, sortie: 0, maxTokens: 4000, recherche: false, effort: false };
+      const fb = faux();
+      let vu = null;
+      const rb = await C.repond(q({ addr: '0xbyok', modele: 'claude-opus-5', recherche: false, horsRythme: true }), {
+        horsSolde: true, modeleForce: synth, solde: fb.api,
+        cours: async () => { throw new Error('cours jamais lu en BYOK'); },
+        fournisseur: async (p) => { vu = p.m; return { texte: 'ok', usage, stop: 'end_turn' }; },
+      });
+      ok(rb.ok, 'BYOK : un modele hors catalogue (modeleForce) aboutit, pas « unknown model »');
+      ok(vu && vu.id === 'claude-opus-5' && vu.fournisseur === 'anthropic', 'BYOK : le fournisseur recoit bien le modele force');
+      ok(!fb.reserves.length && !fb.regles.length, 'BYOK : ni reserve ni reglement (horsSolde) — rien debite');
+    }
+
     /* Au plus STUDIO_CHAT_EN_VOL (3) reponses en vol par joueur : de quoi
        comparer trois modeles sur la meme question, pas davantage. */
     f = faux(); const liberes = [], enCours = [];

@@ -4738,6 +4738,9 @@ const server = http.createServer(async (req, res) => {
           sortieMax: Pilote.SORTIE_JETONS, horsRythme: true, canal: 'pilot' }, {
           /* `horsSolde` se lit dans les DEPS (2e argument), comme x402/ask_agent. */
           cours: pay.cours, solde: pay.solde, actif: cleClient ? (() => true) : chatActif, horsSolde: (gratuit || !!cleClient) || undefined,
+          /* BYOK : le modele est HORS catalogue, on le passe deja resolu — `repond`
+             ne doit pas le rechercher par id (il echouerait sur « unknown model »). */
+          modeleForce: cleClient ? mc : undefined,
           /* BYOK : la cle client va DIRECTEMENT au fournisseur de l'utilisateur, jamais stockee ni loggee. */
           fournisseur: (p) => (p.m.fournisseur === 'anthropic'
             ? studioClaude.repond(avecSysteme(p), cleClient ? { cleClient: cleClient } : undefined)

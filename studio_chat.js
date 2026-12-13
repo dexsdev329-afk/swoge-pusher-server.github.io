@@ -409,7 +409,11 @@ function catalogue(cours, cle) {
 async function repond(q, deps) {
   const addr = q && q.addr;
   if (!addr) return { ok: false, code: 401, raison: 'sign in with your wallet first' };
-  const m0 = modeleChat(q.modele || DEFAUT);
+  /* BYOK (12/12) : une cle client ouvre un modele HORS catalogue. Le modele
+     resolu arrive alors par les DEPS (serveur seul, jamais le fil) — `modeleChat`
+     ne le connait pas, et c'est voulu : sans cette porte, le pilote s'arretait
+     sur « unknown model » des la premiere etape. */
+  const m0 = (deps && deps.modeleForce) || modeleChat(q.modele || DEFAUT);
   if (!m0) return { ok: false, code: 400, raison: 'unknown model' };
   /* Le gratuit ne se revend pas (x402) et ne pilote rien (agent, navigateur) : la page seule. */
   if (m0.gratuit && (deps.horsSolde || deps.pireCas)) return { ok: false, code: 400, raison: 'unknown model' };
