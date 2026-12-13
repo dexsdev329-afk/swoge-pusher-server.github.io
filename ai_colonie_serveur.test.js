@@ -6444,6 +6444,90 @@ async function essaiDesJeunes() {
 }
 
 /* ==========================================================================
+ * 45 ter. LA FENETRE PRE-INDEX (Stage 2, 12/12/2026)
+ *
+ * Mesure en ombre : la famille « not indexed by DexScreener yet (known) » rend
+ * strat +25,8 sur n=8 226 (67 % de montees, 8 % d'effondres) contre +2,6 pour
+ * « achete ou retenu » (n=348, 21 %). Ce qui est verifiable AVANT indexation,
+ * c'est l'etat on-chain a la graduation : un gradue (pons / hood.fun), deja prix
+ * par GeckoTerminal, mais pas encore sur DexScreener.
+ *
+ * `CAPTURE_PREINDEX` gouverne la fenetre, observe d'abord, defaut off :
+ *   off     : rien ne change — le gradue non indexe reste refuse « not indexed » ;
+ *   observe : il passe TOUTES les autres portes (baleine, warden, plancher,
+ *             cobaye, relecture, rachat), mais on ne l'achete PAS — ombre et
+ *             ligne d'audit, aucun signal, donc aucun ordre du miroir ;
+ *   reel    : le meme jeton est achete par la voie normale, et le miroir suit.
+ * ======================================================================== */
+async function fenetrePreIndex() {
+  console.log('\n-- stage 2 : la fenetre pre-index (off / observe / reel) --');
+  const now = Date.now();
+  const DEP = '0x' + 'e7'.repeat(20);
+  /* Lance il y a 6 min, gradue il y a 3 : la forme du catalogue pons. */
+  const ent = (t) => ({ token: t.addr, deployer: DEP, symbol: t.sym,
+    launchedAt: new Date(now - 6 * 60000).toISOString(), graduatedAt: new Date(now - 3 * 60000).toISOString(),
+    initialBuyWei: '100000000000000000', marketCapUsd: 50000, graduationThresholdEth: 4.2 });
+  /* Sous 10 min, DexScreener n'est pas encore lu (`peutRepondre`) : le jeton est
+     « not indexed by DexScreener yet » (saute.dex), exactement la famille mesuree
+     — pas « absent ». dexMuet empeche l'essai des jeunes de le sauver par ses
+     liens. Par ailleurs sain : il passe toutes les autres portes. Gradue chez
+     pons, prix par GeckoTerminal : la fenetre pre-index. */
+  process.env.AGE_ACHAT_MIN = '4';           /* un 6 min passe la porte d'age, comme l'essai des jeunes */
+  const prepare = () => {
+    remise([jeton(0, { minutes: 6 })]);
+    MONDE.jetons[0].dexMuet = true;          /* l'essai des jeunes ne le sauve pas par ses liens */
+    MONDE.pons = [ent(MONDE.jetons[0])];     /* mais gradue : verifiable on-chain */
+  };
+  const recus = [];
+  const miroir = { surAchat: async (t) => { recus.push(t); return 0; }, surVente: async () => 0,
+                   allerRetour: async () => ({ pct: 97, min: 60, ver: 'v2', pool: 'p', sonde: '0.01' }) };
+  const addr0 = '0x' + (0).toString(16).padStart(2, '0').repeat(20);
+
+  /* OFF (defaut) : rien ne change. */
+  delete process.env.CAPTURE_PREINDEX;
+  prepare(); C.poseMiroir(miroir); recus.length = 0;
+  await C.tour();
+  let E = C._etat(); let cand = C.vue().candidats.find((c) => c.addr === addr0);
+  ok(E.positions.length === 0 && recus.length === 0 && cand && /not indexed by DexScreener/.test(cand.refus || ''),
+     'off : le gradue non indexe reste refuse « not indexed », aucun achat, aucun miroir (' + (cand && cand.refus) + ')');
+
+  /* OBSERVE : il passe tout, mais on ne l'achete pas — ombre + audit, pas de miroir. */
+  process.env.CAPTURE_PREINDEX = 'observe';
+  prepare(); C.poseMiroir(miroir); recus.length = 0;
+  await C.tour();
+  E = C._etat(); cand = C.vue().candidats.find((c) => c.addr === addr0);
+  ok(E.positions.length === 0 && recus.length === 0, 'observe : rien n est achete, le miroir ne recoit rien');
+  ok((E.compteurs.preIndexOmbre || 0) === 1 && cand && /pre-index would-buy/.test(cand.refus || ''),
+     'observe : le candidat est une ombre « pre-index would-buy », comptee (' + (cand && cand.refus) + ')');
+
+  /* REEL : le meme jeton est ACHETE par la voie normale, et le miroir le suit. */
+  process.env.CAPTURE_PREINDEX = 'reel';
+  prepare(); C.poseMiroir(miroir); recus.length = 0;
+  await C.tour();
+  E = C._etat();
+  const ouvert = E.positions.find((p) => p.adr === addr0);
+  ok(!!ouvert && recus.length === 1 && recus[0].adr === addr0,
+     'reel : le gradue pre-index est achete et le miroir le recoit, comme tout achat');
+
+  /* LE GARDE DE GRADUATION, EN NEGATIF (contrat argent reel) : le MEME jeton non
+     indexe, mais NON gradue (ni pons ni hood), reste refuse « not indexed » meme
+     en reel — la fenetre ne s'ouvre QUE pour un gradue (`estGradue`). Sans ce cas,
+     retirer `estGradue(t)` de la porte passerait vert, et l'argent reel achèterait
+     tout jeton non indexe de moins de 10 min prix par GeckoTerminal. */
+  process.env.CAPTURE_PREINDEX = 'reel';
+  remise([jeton(0, { minutes: 6 })]);
+  MONDE.jetons[0].dexMuet = true;
+  MONDE.pons = [];                         /* NON gradue : ni pons ni hood */
+  C.poseMiroir(miroir); recus.length = 0;
+  await C.tour();
+  E = C._etat(); const candNG = C.vue().candidats.find((c) => c.addr === addr0);
+  ok(E.positions.length === 0 && recus.length === 0 && candNG && /not indexed by DexScreener/.test(candNG.refus || ''),
+     'reel + NON gradue : reste refuse « not indexed », aucun achat, aucun miroir (la porte exige la graduation) (' + (candNG && candNG.refus) + ')');
+
+  delete process.env.CAPTURE_PREINDEX; delete process.env.AGE_ACHAT_MIN; MONDE.pons = []; C.poseMiroir(null);
+}
+
+/* ==========================================================================
  * 45 bis. LA FILE DE REPRISE NE S AFFAME PAS
  *
  * Releve du 27/09/2026 : 44 jetons refuses « not indexed by DexScreener yet »,
@@ -8978,6 +9062,7 @@ async function rachatAuDouble() {
   await sansPlaceNOuvrePas();
   await budgetCoingecko();
   await essaiDesJeunes();
+  await fenetrePreIndex();
   await pourquoiPasDAchat();
   await memoirePlusGrande();
   await seReorganiseVraiment();

@@ -4041,6 +4041,27 @@ function sociauxExiges() {
   const v = (process.env.SOCIAUX_EXIGES === undefined ? SOCIAUX_DEFAUT : process.env.SOCIAUX_EXIGES);
   return String(v).split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
 }
+/* ---- STAGE 2 : LA FENETRE PRE-INDEX (12/12/2026) ----
+ * `CAPTURE_PREINDEX` (off | observe | reel). Un jeton GRADUE et deja prix par
+ * GeckoTerminal, mais pas encore indexe par DexScreener, peut passer la porte
+ * Oracle « not indexed » et etre juge par TOUTES les autres portes (baleine,
+ * warden, plancher, cobaye, relecture, rentree). Mesure du 12/12 en ombre :
+ * « not indexed by DexScreener yet (known) » rend strat +25,8 sur n=8 226
+ * (8 % d'effondres) contre +2,6 pour « achete ou retenu » (n=348, 21 %).
+ *   off     : rien ne change (defaut).
+ *   observe : le candidat qui passe tout n'est PAS achete — marque en ombre,
+ *             pour mesurer en termes de tour reel ce que la fenetre aurait rendu.
+ *   reel    : achete par la voie normale (miroir sous MIROIR_EXECUTE + gardes).
+ * On ne peut PAS verifier les reseaux sans DexScreener : on s'en remet aux autres
+ * portes (dont le warden/honeypot), exactement comme un achat ordinaire. */
+function capturePreIndex() {
+  const v = String((process.env.CAPTURE_PREINDEX == null ? '' : process.env.CAPTURE_PREINDEX)).trim().toLowerCase();
+  return (v === 'observe' || v === 'reel') ? v : 'off';
+}
+/* Gradue = a franchi le seuil WETH d'un launchpad vers Uniswap (filtre a argent
+   reel, ~1,2 % des lancements). pons et hood.fun graduent ; secretpad est un
+   lancement direct (pas une graduation sur courbe), donc exclu. */
+function estGradue(t) { return !!(t.pons || (t.pad && t.pad.hood)); }
 function vetoOracle(t) {
   const exiges = sociauxExiges();
   if (!exiges.length) return null;                 /* la regle est desactivee */
@@ -4049,6 +4070,12 @@ function vetoOracle(t) {
     /* On distingue « on n'a pas regarde » de « il n'y est pas » : le premier
        est une absence de notre part, et elle se corrige en revenant plus tard. */
     const sautee = t.saute && t.saute.dex;
+    /* Pre-index (Stage 2) : un gradue, prix par GeckoTerminal, pas encore sur
+       DexScreener, passe la porte ; les autres gardes decident. */
+    if (sautee && capturePreIndex() !== 'off' && estGradue(t) && t.pool && t.prix > 0) {
+      t.preIndex = true;
+      return null;
+    }
     return sautee ? 'not indexed by DexScreener yet (' + Math.round(t.minutes || 0) + ' min)'
                   : 'absent from DexScreener';
   }
@@ -5629,6 +5656,9 @@ const FAMILLES = [
   [/^only \d+ public link/, 'too few public links'],
   [/^too volatile/, 'too volatile'],
   [/not ETH: a real order could not follow it/, 'quoted in something other than ETH'],
+  /* Stage 2 (12/12/2026) : l'ombre pre-index — un gradue, prix par GeckoTerminal,
+     pas encore sur DexScreener, qui a passe toutes les portes. CAPTURE_PREINDEX=observe. */
+  [/^pre-index would-buy/, 'pre-index would-buy'],
   [/not indexed by DexScreener|pas encore verifiable/, 'not indexed by DexScreener yet'],
   [/absent from DexScreener|absent de DexScreener/, 'absent from DexScreener'],
   [/^missing:|^il manque/, 'missing socials'],
@@ -9106,6 +9136,7 @@ function alertes() {
     [/score too low|note trop basse/, 'the entry threshold, which the colony moves itself'],
     [/not ETH: a real order could not follow it|quoted in something other than ETH/, 'PAIRES_ETH_SEULES'],
     [/not indexed by DexScreener|pas encore verifiable/, 'SOCIAUX_EXIGES (the rule waits for DexScreener)'],
+    [/^pre-index would-buy/, 'CAPTURE_PREINDEX (observe: shadow only; reel: buys)'],
     /* Les regles qui n'ont PAS de variable : le dire aussi. Une famille sans
        reglage laisserait chercher une variable qui n'existe pas — c'est pire
        que de ne rien indiquer. */
@@ -11131,6 +11162,20 @@ async function tour() {
         compte('rentreeVue');
         const rr = vetoRentree(t);
         if (rr) { refus = rr; quiRefuse = 'closer'; compte('rentreeRefusee'); }
+      }
+      /* ---- STAGE 2 : LA FENETRE PRE-INDEX, EN OBSERVATION (12/12/2026) ----
+       * Le candidat marque `preIndex` (vetoOracle) a franchi TOUTES les portes
+       * reelles — baleine, warden, plancher, cobaye, relecture, rachat. En REEL
+       * il serait achete ici meme par `ouvre` (CAPTURE_PREINDEX=reel, ce bloc ne
+       * tire pas). En OBSERVE on ne l'achete PAS : on pose un refus d'une famille
+       * propre, pour qu'il laisse une ombre et une ligne d'audit comme un veto,
+       * et MESURER — en prix d'entree reels — ce que la fenetre aurait rendu,
+       * avant d'y risquer un centime. Sans `ouvre`, aucun signal, aucun ordre du
+       * miroir. */
+      if (!refus && t.preIndex && capturePreIndex() === 'observe') {
+        refus = 'pre-index would-buy: graduated, priced on GeckoTerminal, cleared every gate';
+        quiRefuse = 'preindex';
+        compte('preIndexOmbre');
       }
       /* La sonde DexScreener des 4-10 min : mesure seule, apres le verdict,
          qui ne change pas. Voir `sondeDexJeune`. */
