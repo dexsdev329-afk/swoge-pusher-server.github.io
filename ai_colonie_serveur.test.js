@@ -6528,6 +6528,72 @@ async function fenetrePreIndex() {
 }
 
 /* ==========================================================================
+ * 44 ter. LA SONDE SNIPE : LE TEST DE VENTE DU COBAYE SUR LES JEUNES
+ *
+ * GoPlus est aveugle sous 20 min : le Warden laisse passer les jeunes sans
+ * controle honeypot. Le Cobaye, lui, SIMULE la vente (eth_call) et tourne au
+ * jeune. SONDE_SNIPE=observe joue ce test sur les candidats « too young » qui
+ * ont une piscine, APRES le verdict, et classe vendable / piege / non testable —
+ * pour mesurer le net du bord jeune une fois les pieges exclus, SANS acheter.
+ * Ce que l'essai tient : off ne sonde rien ; observe sonde mais n'achete ni
+ * n'envoie au miroir ; et le triage est juste (sinon « vendable » melangerait
+ * les honeypots et le net serait un leurre).
+ * ======================================================================== */
+async function fenetreSnipe() {
+  console.log('\n-- sonde snipe : le test de vente du Cobaye sur les jeunes (off / observe) --');
+  const addr0 = '0x' + (0).toString(16).padStart(2, '0').repeat(20);
+  /* ageMin force a 15 : un jeton de 6 min est refuse « too young: under 10 min »
+     par le Scout (ordre 0), avant l'Oracle — la famille exacte du snipe. */
+  process.env.AGE_ACHAT_MIN = '15';
+  const recus = [];
+  const miroir = { surAchat: async (t) => { recus.push(t); return 0; }, surVente: async () => 0,
+                   allerRetour: async () => ({ pct: 97, min: 60, ver: 'v2', pool: 'p', sonde: '0.01' }) };
+
+  /* OFF (defaut) : aucune sonde. Le jeune reste simplement refuse « too young ». */
+  delete process.env.SONDE_SNIPE;
+  remise([jeton(0, { minutes: 6 })]); C.poseMiroir(miroir); recus.length = 0;
+  await C.tour();
+  let E = C._etat(); const cand = C.vue().candidats.find((c) => c.addr === addr0);
+  ok(cand && /too young/.test(cand.refus || ''),
+     'le jeune sain est refuse « too young » par le Scout, avant l Oracle (' + (cand && cand.refus) + ')');
+  ok((E.compteurs.snipeSonde || 0) === 0, 'off : aucune sonde snipe, le test de vente ne tourne pas');
+
+  /* OBSERVE : la sonde tourne sur le candidat jeune, APRES le verdict. On ne
+     l'achete PAS, le miroir ne recoit RIEN : la mesure ne trade jamais. */
+  process.env.SONDE_SNIPE = 'observe';
+  remise([jeton(0, { minutes: 6 })]); C.poseMiroir(miroir); recus.length = 0;
+  await C.tour();
+  E = C._etat();
+  ok((E.compteurs.snipeSonde || 0) >= 1, 'observe : la sonde snipe tourne sur le jeune (' + (E.compteurs.snipeSonde || 0) + ')');
+  ok(E.positions.length === 0 && recus.length === 0, 'observe : rien n est achete, le miroir ne recoit rien (mesure seule)');
+
+  /* ET LE TRIAGE EST JUSTE — le test de vente, directement, comme le Cobaye.
+     Sans miroir cote : l'aller-retour ne rend rien, c'est la simulation on-chain
+     qui tranche (comme `apprendreDesMorts`). */
+  remise([jeton(0, { piege: true }), jeton(1)]); C.poseMiroir(null);
+  const idV4 = '0x9abd26d9d6d6a7ca1cf36f062889935ced522abe107913ecb5405a1f6fe60519';
+  const teneur = '0x' + 'aa'.repeat(20);
+  const cob = ['0x' + '1'.repeat(40), '0x' + '2'.repeat(40)];
+  const vSain = await C.epreuveSnipe({ addr: MONDE.jetons[1].addr, pool: idV4,
+    chaine: { vu: true, cobayes: cob, infraAdresses: [teneur] } });
+  ok(vSain === 'vendable', 'un jeton sain dont la vente se simule est classe « vendable » (' + vSain + ')');
+  const vPiege = await C.epreuveSnipe({ addr: MONDE.jetons[0].addr, pool: idV4,
+    chaine: { vu: true, cobayes: cob, infraAdresses: [teneur] } });
+  ok(vPiege === 'piege', 'un piege on-chain (on entre, on ne sort pas) est classe « piege » (' + vPiege + ')');
+  const vSans = await C.epreuveSnipe({ addr: MONDE.jetons[1].addr, pool: idV4,
+    chaine: { vu: true, cobayes: cob } });
+  ok(vSans === 'nonTestable', 'sans cible de vente, c est « non testable » — pas « vendable » (' + vSans + ')');
+
+  /* Et le bilan separe les classes, pour lire le net une fois les pieges exclus. */
+  const noms = (C.sondeSnipeBilan().lignes || []).map((l) => l.nom);
+  ok(noms.indexOf('sell simulated OK') >= 0 && noms.indexOf('in but not out (honeypot/trap)') >= 0,
+     'le bilan separe vendable et piege : la ligne « vendable » porte le net hors honeypots');
+
+  delete process.env.SONDE_SNIPE; delete process.env.AGE_ACHAT_MIN; C.poseMiroir(null);
+  remise(sains());
+}
+
+/* ==========================================================================
  * 45 bis. LA FILE DE REPRISE NE S AFFAME PAS
  *
  * Releve du 27/09/2026 : 44 jetons refuses « not indexed by DexScreener yet »,
@@ -9063,6 +9129,7 @@ async function rachatAuDouble() {
   await budgetCoingecko();
   await essaiDesJeunes();
   await fenetrePreIndex();
+  await fenetreSnipe();
   await pourquoiPasDAchat();
   await memoirePlusGrande();
   await seReorganiseVraiment();

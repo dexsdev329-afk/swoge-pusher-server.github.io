@@ -5502,6 +5502,7 @@ function noteOmbre(t, an, refus, quiRefuse) {
     dexSonde: t.dexSonde ? t.dexSonde.v : null,
     /* Et la sonde des moins de 4 min (voir `sondeDexAge`) : une mesure a cote de l'audit. */
     sondeAge: t.dexSondeAge ? t.dexSondeAge.v : null,
+    snipe: t.snipeEpreuve || null,
     /* La case (age×mc) a l'entree : elle sert a netter l'audit du coût
        d'aller-retour mesuré pour cette case (voir `coutCelluleDe`). */
     caseFrott: litTrait(CASE_ESPERANCE_TRAIT, t),
@@ -5530,7 +5531,7 @@ function rejoueLOmbre(o) {
     return;
   }
   const rs = rejoue(o.jalons);
-  if (rs !== null) { noteAuditStrat(cleAudit(o), rs); noteSondeAgeStrat(o, rs); }
+  if (rs !== null) { noteAuditStrat(cleAudit(o), rs); noteSondeAgeStrat(o, rs); noteSondeSnipeStrat(o, rs); }
   /* Et les jeux concurrents, sur les MEMES jalons : c'est la seule facon de
      les comparer sans qu'aucun ne trade. */
   /* `o.refus` porte la raison qui l'a ecarte, et vaut null quand rien ne l'a
@@ -6168,11 +6169,12 @@ function regleLesOmbres(marche) {
       noteAudit(cleAudit(o), r - coutCelluleDe(o));
       noteAuditRegime(cleAudit(o), r - coutCelluleDe(o), o.t);
       noteSondeAge(o, r - coutCelluleDe(o));
+      noteSondeSnipe(o, r - coutCelluleDe(o));
       if (!o.hors) PF.juge(o.adr, r, o.t);
       /* Une piscine evaporee : la strategie aurait tout perdu aussi, moins
          ce que les paliers avaient encaisse avant. */
       const rs0 = rejoue(o.jalons);
-      if (rs0 !== null) { noteAuditStrat(cleAudit(o), rs0); noteSondeAgeStrat(o, rs0); o.rejouee = true; }
+      if (rs0 !== null) { noteAuditStrat(cleAudit(o), rs0); noteSondeAgeStrat(o, rs0); noteSondeSnipeStrat(o, rs0); o.rejouee = true; }
       compte('ombresJugees'); compte('ombreDisparue');
       n++;
       return age <= dernier + Math.max(5, dernier * 0.5);
@@ -6226,6 +6228,7 @@ function regleLesOmbres(marche) {
           noteAudit(cleAudit(o), r - coutCelluleDe(o));
           noteAuditRegime(cleAudit(o), r - coutCelluleDe(o), o.t);
           noteSondeAge(o, r - coutCelluleDe(o));
+          noteSondeSnipe(o, r - coutCelluleDe(o));
           /* Les acheteurs d'avant le regard recoivent le rendement BRUT
              vendable, comme les agents : le cout d'aller-retour est le notre. */
           if (!o.hors) PF.juge(o.adr, r, o.t);
@@ -9762,6 +9765,78 @@ function sondeAgeBilan() {
     ligneEntiere: lig(cleLigne, (E.audit || {})[cleLigne]), reference: lig('achete ou retenu', (E.audit || {})['achete ou retenu']) };
 }
 
+/* ==========================================================================
+ * SONDE SNIPE : LE TEST DE VENTE SUR LES CANDIDATS JEUNES — MESURE SEULE
+ *
+ * GoPlus ne connait aucun jeton de moins de AGE_CONNU (20 min) : sous ce seuil
+ * le Warden n'a rien a lire et laisse passer sans controle honeypot
+ * (`vetoWarden` commence par `if (!g.have) return null`). Le Cobaye, lui, SIMULE
+ * la vente sur la piscine (eth_call, `simuleVente`) et NE depend PAS de GoPlus —
+ * et il tourne AU JEUNE : c'est l'ancienne borne des 2 h (71 000 blocs, noeud
+ * sature) qui le rendait « non testable » (33 sur 34), pas l'age jeune (voir
+ * « QUINZE MINUTES »).
+ *
+ * Sur un candidat « too young: under 10 min » qui a deja une piscine et un prix
+ * (la cible snipe reelle), APRES le verdict — qui ne change pas —, on joue le
+ * test de vente et on classe : vendable / piege (on entre, on ne sort pas) / non
+ * testable (aucune cotation). La mesure vit a cote, dans `E.sondeSnipe`, jugee
+ * comme l'audit (montees >= +20, effondrements <= -30, strategie rejouee), pour
+ * repondre a UNE question avant d'y risquer un centime : le strat net du bord
+ * jeune, une fois les pieges exclus (la ligne « vendable »), tient-il au-dessus
+ * de la reference ? Aucun achat, aucun miroir : sans `ouvre`, aucun signal.
+ * SONDE_SNIPE=observe l'allume (defaut off). */
+function capteSnipe() {
+  const v = String((process.env.SONDE_SNIPE == null ? '' : process.env.SONDE_SNIPE)).trim().toLowerCase();
+  return v === 'observe' ? 'observe' : 'off';
+}
+const SONDE_SNIPE_PAR_TOUR = Math.max(0, Math.min(3, Math.round(nEnv('SONDE_SNIPE_PAR_TOUR', 2))));
+const SONDE_SNIPE_LIGNES = {
+  vendable: 'sell simulated OK',
+  piege: 'in but not out (honeypot/trap)',
+  nonTestable: 'exit not testable (no quotable pool)',
+};
+/* Le test de vente, pose sur un jeton refuse pour son age : si le scout a coupe
+   avant le Whale, `t.chaine` n'a pas ete lu — on le lit ici, comme `epreuveDeSortie`,
+   puis on simule la vente. `simuleVente` ne vend rien : c'est un eth_call. */
+async function epreuveSnipe(t) {
+  compte('snipeSonde');
+  t.chaine = t.chaine || await lisChaine(t.addr, t.minutes, t.pool);
+  const e = await simuleVente(t);
+  const v = (!e || !e.teste) ? 'nonTestable' : (e.passe ? 'vendable' : 'piege');
+  compte('snipeSonde_' + v);
+  return v;
+}
+function ligneSondeSnipe(v) {
+  if (!E.sondeSnipe || typeof E.sondeSnipe !== 'object') E.sondeSnipe = { depuis: Date.now(), lignes: {} };
+  return E.sondeSnipe.lignes[v] || (E.sondeSnipe.lignes[v] = { n: 0, s: 0, montes: 0, effondres: 0, nStrat: 0, strat: 0 });
+}
+function noteSondeSnipe(o, r) {
+  if (!o || !SONDE_SNIPE_LIGNES[o.snipe]) return;
+  const a = ligneSondeSnipe(o.snipe);
+  a.n++; a.s += r;
+  if (r >= 20) a.montes++;
+  if (r <= -30) a.effondres++;
+}
+function noteSondeSnipeStrat(o, rs) {
+  if (!o || !SONDE_SNIPE_LIGNES[o.snipe]) return;
+  const a = ligneSondeSnipe(o.snipe);
+  a.nStrat++; a.strat += rs;
+}
+/** Ce que la page montre : chaque classe (vendable / piege / non testable) et la
+ *  reference, pour lire le net du bord jeune une fois les pieges exclus. */
+function sondeSnipeBilan() {
+  const S = E.sondeSnipe || { depuis: null, lignes: {} };
+  const c = E.compteurs || {};
+  const lig = (nom, a) => ({ nom, n: a ? a.n : 0,
+    partMontes: a && a.n ? Math.round(a.montes / a.n * 100) : null,
+    partEffondres: a && a.n ? Math.round(a.effondres / a.n * 100) : null,
+    moyenne: a && a.n ? Math.round(a.s / a.n * 10) / 10 : null,
+    nStrat: a ? a.nStrat || 0 : 0, strat: a && a.nStrat ? Math.round(a.strat / a.nStrat * 10) / 10 : null });
+  return { depuis: S.depuis, sondes: c.snipeSonde || 0, parTour: SONDE_SNIPE_PAR_TOUR, mode: capteSnipe(),
+    lignes: Object.keys(SONDE_SNIPE_LIGNES).map((k) => lig(SONDE_SNIPE_LIGNES[k], S.lignes[k])),
+    reference: lig('achete ou retenu', (E.audit || {})['achete ou retenu']) };
+}
+
 /* ---- ET CE QU'ILS DEVIENNENT ENSUITE ----
  * « D'abord, compter combien de ces jetons ont ete repris plus tard, puis
  * achetes : la reponse est peut-etre deja la » (rapport du 27/09). Par jeton
@@ -10997,7 +11072,7 @@ async function tour() {
      * tout de suite : les services des gardes suivants ne sont pas appeles. */
     const gardes = gardesEnOrdre();
     const examines = [];
-    let ouvertes = 0, appelsTotal = 0, conseils = 0, sondesDex = 0, sondesAge = 0;
+    let ouvertes = 0, appelsTotal = 0, conseils = 0, sondesDex = 0, sondesAge = 0, snipesSonde = 0;
     let budgetDit = false;
     for (const t of aVoir) {
       /* ---- LE BUDGET COMPTE DES APPELS, PAS DES JETONS ----
@@ -11190,6 +11265,17 @@ async function tour() {
       if (refus && sondesAge < DEX_SONDE_AGE_PAR_TOUR && familleRefus(refus) === bandeAge(0)) {
         sondesAge++;
         t.dexSondeAge = await sondeDexAge(t);
+      }
+      /* La sonde snipe : le test de vente du Cobaye sur un candidat jeune qui a
+         deja une piscine et un prix. GoPlus est aveugle sous 20 min, le Cobaye
+         non. Mesure seule, apres le verdict. Voir `epreuveSnipe`. Aucun achat,
+         aucun miroir : sans `ouvre`, aucun signal. */
+      if (refus && capteSnipe() === 'observe' && snipesSonde < SONDE_SNIPE_PAR_TOUR
+          && familleRefus(refus) === bandeAge(0) && t.pool && t.prix > 0) {
+        snipesSonde++;
+        /* Une mesure ne doit JAMAIS casser le tour (lecon `fini`, 12/12) : si le
+           test de vente echoue, on compte l'echec et on continue. */
+        try { t.snipeEpreuve = await epreuveSnipe(t); } catch (e) { compte('snipeSondeErreur'); }
       }
       noteConnu(t, refus, an.score);
       /* Achete ou refuse, il laisse une ombre : c'est de la que viendra le
@@ -11511,6 +11597,7 @@ function vue() {
        qu'ils deviennent (rapport du 27/09, proposition 4). */
     nonIndexe: nonIndexeBilan(),
     sondeAge: sondeAgeBilan(),
+    sondeSnipe: sondeSnipeBilan(),
     /* Le rachat a 1,5 fois et plus de l'entree la plus basse (18/10) : reglage, refus, ligne contre la reference. */
     rentree: rentreeBilan(),
     /* ---- LES JEUX DE REGLES QUI COURENT EN PARALLELE ----
@@ -11753,6 +11840,7 @@ function arrete() {
 module.exports = {
   portefeuilles: PF,
   sondeDexAge, sondeAgeBilan, noteSondeAge, SONDE_AGE_LIGNES, DEX_SONDE_AGE_PAR_TOUR,
+  epreuveSnipe, sondeSnipeBilan, noteSondeSnipe, SONDE_SNIPE_LIGNES, SONDE_SNIPE_PAR_TOUR, capteSnipe,
   vetoRentree, rentreeMax, rentreeBilan, noteEntreeFaite, oublieLesVieillesEntrees, prixDEntree,
   RENTREE_DEFAUT, RENTREE_GARDE_MS, RENTREE_FAMILLE,
   soumets, soumissions, etatSoumission, SOUMIS, SOUMIS_PAR_TOUR, SOUMIS_FILE_MAX, SOUMIS_PAR_JOUR, SOUMIS_ESSAIS,
