@@ -1240,8 +1240,10 @@ const SERVICE_FENETRE = 600;
 function noteService(nom, ok, detail) {
   const s = E.services[nom] || (E.services[nom] = { essais: 0, reussites: 0, dernier: 0, dernierEchec: null });
   s.essais++;
-  if (ok) { s.reussites++; s.dernier = Date.now(); s.dernierEchec = null; }
+  s.dernierEssai = Date.now();
+  if (ok) { s.reussites++; s.dernier = Date.now(); s.dernierEchec = null; s.echecsSuite = 0; }
   else {
+    s.echecsSuite = (s.echecsSuite || 0) + 1;
     s.dernierEchec = String(detail || 'echec').slice(0, 80);
     /* ---- LE VRAI MESSAGE, PAS SES QUATRE-VINGTS PREMIERS CARACTERES ----
      * Rapport du 27 septembre 2026 : la phrase d'Alchemy sur un jeton a plus
@@ -1262,6 +1264,26 @@ function noteService(nom, ok, detail) {
     s.essais = Math.round(s.essais / 2);
     s.reussites = Math.min(s.essais, Math.round(s.reussites / 2));
   }
+}
+
+/* ---- UNE SOURCE MORTE DORT, ELLE N'EST PAS APPELEE A CHAQUE TOUR ----
+ * Releve du 26/12/2026 sur /ai/colonie : « pons · graduations » 444 essais,
+ * 1 reussite, 403 depuis le 06/10 ; « hood.fun · board » 459 essais,
+ * 1 reussite, 503 depuis le 14/10 (un tableau de 400 ko demande pour rien).
+ * Apres SOMMEIL_APRES echecs D'AFFILEE, la source n'est plus essayee qu'une
+ * fois toutes les SOMMEIL_MS : si elle revient, la premiere reussite la
+ * reveille (echecsSuite repart a 0). Aucune decision d'achat ne change : une
+ * source morte ne fournissait deja aucun jeton. */
+const SOMMEIL_APRES = 20;
+const SOMMEIL_MS = 6 * 3600e3;
+function sourceEndormie(nom) {
+  const s = E.services && E.services[nom];
+  if (!s) return false;
+  /* Un etat sauve avant ce compteur : une source sans reussite depuis plus d'un
+     jour, et dont le dernier essai a echoue, compte comme deja endormie. */
+  const vieille = s.echecsSuite === undefined && s.dernierEchec && Date.now() - (s.dernier || 0) > 24 * 3600e3;
+  if (!vieille && (s.echecsSuite || 0) < SOMMEIL_APRES) return false;
+  return Date.now() - (s.dernierEssai || 0) < SOMMEIL_MS;
 }
 
 /* ---- LES LECTURES DE CHAINE, DATEES PAR HEURE ----
@@ -10208,6 +10230,7 @@ function poussesPour(source, defaut) {
 async function lisPons() {
   if (!E.pons) E.pons = { jetons: {}, deployeurs: {}, lu: 0 };
   if (Date.now() - (E.pons.lu || 0) < PONS_TTL) return E.pons;
+  if (sourceEndormie('pons')) return E.pons;
   let liste;
   try { liste = await json(PONS_URL); noteService('pons', true); }
   catch (e) { noteService('pons', false, e.message); return E.pons; }
@@ -10322,6 +10345,7 @@ async function lisHood() {
   const H = padsEtat().hood;
   const now = Date.now();
   if (now - (H.lu || 0) < HOOD_TTL) return H;
+  if (sourceEndormie('hood')) return H;
   let b;
   try { b = await json(HOOD_URL); } catch (e) { noteService('hood', false, e.message); return H; }
   const liste = b && Array.isArray(b.tokens) ? b.tokens : null;
@@ -11893,7 +11917,7 @@ module.exports = {
   releve, recents, JOUR_MS, TTL_GOPLUS_MUET, coteEnEth, pairesEthSeules, EXAMENS_TOUR,
   scanJeton, caseApprise, lisPons, annotePons, PONS_URL, PONS_PAR_TOUR, poussesPour, POUSSE_MIN_OBS, lisPiscine, lisCode, exposeUn, SELECTEURS,
   rejoue, cleAudit, noteAuditStrat, CHUTE_COUPE, HORIZON_REF,
-  lisSecretpad, lisHood, annotePads, poussePads, SECRETPAD_LANCEUR, SUJET_SECRETPAD_LANCE, HOOD_URL, PADS_PAR_TOUR,
+  sourceEndormie, SOMMEIL_APRES, SOMMEIL_MS, lisSecretpad, lisHood, annotePads, poussePads, SECRETPAD_LANCEUR, SUJET_SECRETPAD_LANCE, HOOD_URL, PADS_PAR_TOUR,
   casSentinelle, dangerSentinelle, veutProlonger, casPromoteur, prixFrais, posePrix,
   veutPrendre, avisDePrise, casSortie, noteSuite, regleLesSuites, GAIN_EXPLORE,
   prixChaine: PRIX_CHAINE, paliersFranchis, regleDeSortie,

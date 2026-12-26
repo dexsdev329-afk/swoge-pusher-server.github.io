@@ -69,10 +69,28 @@ function cree(deps) {
   }
   const ecarte = (k) => { MESURE.ecartees[k] = (MESURE.ecartees[k] || 0) + 1; };
 
+  /* ---- AGENTLIFE ARRETE : ON NE L'APPELLE PLUS TOUTES LES 5 MIN ----
+   * 26/12/2026 : AgentLife est coupe a la demande du proprietaire, chaque tour
+   * rendait 502. Apres ECHECS_SOMMEIL erreurs d'affilee, un seul essai par
+   * SOMMEIL_MS ; la premiere lecture reussie remet le rythme normal. */
+  const ECHECS_SOMMEIL = 3;
+  const SOMMEIL_MS = 6 * 3600e3;
+  let echecsSuite = 0;
+  let dernierEssai = 0;
+
   /** Un tour : les alertes depuis le curseur, chacune transmise une fois. */
   async function tour() {
     if (!CLE()) return { etat: 'inactif' };
     if (enCours) return { etat: 'en cours' };
+    if (echecsSuite >= ECHECS_SOMMEIL && maintenant() - dernierEssai < SOMMEIL_MS) return { etat: 'en sommeil' };
+    dernierEssai = maintenant();
+    const r0 = await tourInner();
+    if (r0 && r0.etat === 'erreur') echecsSuite++; else if (r0 && r0.etat === 'lu') echecsSuite = 0;
+    MESURE.echecsSuite = echecsSuite;
+    return r0;
+  }
+
+  async function tourInner() {
     enCours = true;
     try {
       const t = maintenant();

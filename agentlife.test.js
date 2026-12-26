@@ -91,6 +91,27 @@ function alerte(kind, c, minutes, o) {
   ok(/mode === 'achat' && !v\.source && v\.verdict === 'ACHETER' && porte && porte\.ouverte\) t = await jetonDepuisDex/.test(src)
      && /if \(mode === 'achat' && !v\.source && v\.verdict === 'ACHETER' && !deja\)/.test(src), 'seul un verdict SANS source peut entrer dans le tour : AgentLife jamais');
 
+  console.log('-- AgentLife arrete (26/12/2026) : apres 3 erreurs d affilee, un essai toutes les 6 h');
+  {
+    let t = T; const vus = [];
+    const enPanne = async (url) => { vus.push(url); return { ok: false, status: 502, json: async () => null }; };
+    const Y = AL.cree({ dossier: process.env.DATA_DIR, prendre: enPanne, surAlerte: () => true, maintenant: () => t });
+    for (let i = 0; i < 3; i++) { eq((await Y.tour()).etat, 'erreur', 'erreur ' + (i + 1)); t += 5 * 60000; }
+    eq((await Y.tour()).etat, 'en sommeil', 'la 4e fois : en sommeil, sans appel');
+    eq(vus.length, 3, 'trois appels seulement');
+    t += 6 * 3600e3;
+    eq((await Y.tour()).etat, 'erreur', 'six heures plus tard : un essai');
+    eq(vus.length, 4, 'un seul appel de plus');
+    let rep = 'panne';
+    const revient = async (url) => { vus.push(url); return rep === 'panne' ? { ok: false, status: 502, json: async () => null } : { ok: true, status: 200, json: async () => ({ alerts: [] }) }; };
+    const Z = AL.cree({ dossier: process.env.DATA_DIR, prendre: revient, surAlerte: () => true, maintenant: () => t });
+    for (let i = 0; i < 3; i++) { await Z.tour(); t += 5 * 60000; }
+    t += 6 * 3600e3; rep = 'ok';
+    eq((await Z.tour()).etat, 'lu', 'AgentLife revenu : la lecture reussit');
+    t += 5 * 60000;
+    eq((await Z.tour()).etat, 'lu', 'et le rythme normal reprend aussitot');
+  }
+
   console.log(rates ? 'RATES : ' + rates + '/' + n : n + ' verifications OK');
   process.exit(rates ? 1 : 0);
 })().catch((e) => { console.error('EXCEPTION', e); process.exit(1); });

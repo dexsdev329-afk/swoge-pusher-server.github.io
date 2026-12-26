@@ -970,6 +970,29 @@ async function sources() {
  * decision ne les lit. Elles doivent exister dans `vue()` et refleter le
  * VRAI chemin de la colonie, pas un chiffre injecte.
  * ======================================================================== */
+/* ==========================================================================
+ * UNE SOURCE MORTE DORT (26/12/2026) : pons 403 depuis le 06/10, hood.fun 503
+ * depuis le 14/10. Apres SOMMEIL_APRES echecs d'affilee, un essai toutes les
+ * SOMMEIL_MS ; un etat sauve avant le compteur compte comme endormi.
+ * ======================================================================== */
+async function sourcesEndormies() {
+  console.log('\n-- une source morte dort, elle n est pas appelee a chaque tour --');
+  const E = C._etat();
+  const now = Date.now();
+  E.services.pons = { essais: 444, reussites: 1, dernier: now - 80 * 86400e3, dernierEchec: '403', echecsSuite: C.SOMMEIL_APRES, dernierEssai: now - 60e3 };
+  ok(C.sourceEndormie('pons') === true, 'pons : 20 echecs d affilee, essaye il y a 1 min -> endormie');
+  E.services.pons.dernierEssai = now - C.SOMMEIL_MS - 1000;
+  ok(C.sourceEndormie('pons') === false, 'six heures apres le dernier essai : un essai permis');
+  E.services.pons.echecsSuite = 5; E.services.pons.dernierEssai = now;
+  ok(C.sourceEndormie('pons') === false, 'cinq echecs seulement : pas endormie');
+  E.services.hood = { essais: 459, reussites: 1, dernier: now - 70 * 86400e3, dernierEchec: '503', dernierEssai: now - 60e3 };
+  ok(C.sourceEndormie('hood') === true, 'un etat sauve avant le compteur (hood mort depuis 70 j) compte comme endormi');
+  E.services.hood.dernier = now - 3600e3;
+  ok(C.sourceEndormie('hood') === false, 'mais pas une source qui a reussi il y a une heure');
+  ok(C.sourceEndormie('pools') === false, 'une source jamais notee n est pas endormie');
+  delete E.services.pons; delete E.services.hood;
+}
+
 async function mesuresObservation() {
   console.log('\n-- les mesures d observation : audit entier, regime, oubli --');
   remise(sains());
@@ -9075,6 +9098,7 @@ async function rachatAuDouble() {
   await horsLigne();
   await sources();
   await mesuresObservation();
+  await sourcesEndormies();
   await montantIndexe();
   inconnu();
   await pieges();
